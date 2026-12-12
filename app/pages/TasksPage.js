@@ -54,7 +54,6 @@ import {
 const STATUSES = ['To do', 'In progress', 'Waiting on', 'Done'];
 const PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'];
 const RECURRENCE_OPTIONS = ['One-time', 'Daily', 'Weekly', 'Monthly'];
-const DEFAULT_PROJECTS = ['Product Core', 'Operations', 'Design & Brand', 'Engineering'];
 
 const STATUS_STYLES = {
   'To do': 'bg-slate-100 text-slate-700 border-slate-200',
@@ -125,7 +124,7 @@ export function AddTaskComposerCard({
   onCreateTask
 }) {
   const [assigneeInput, setAssigneeInput] = useState('Me');
-  const [projectInput, setProjectInput] = useState(allProjects[0] || 'Product Core');
+  const [projectInput, setProjectInput] = useState('');
   const [priority, setPriority] = useState('Medium');
   const [deadlineDate, setDeadlineDate] = useState(getLocalISODate(0));
   const [deadlineTime, setDeadlineTime] = useState('17:00');
@@ -152,7 +151,7 @@ export function AddTaskComposerCard({
       title: title.trim(),
       description: description.trim(),
       notes: description.trim().split('\n')[0] || '',
-      project: projectInput.trim() || 'Product Core',
+      project: projectInput.trim(),
       assignees: [matchedMember ? matchedMember.id : currentMember.id],
       priority,
       deadline: deadlineDate || getLocalISODate(0),
@@ -402,6 +401,8 @@ export function TasksWorkspaceView({
   currentMember,
   allProjects,
   handleCreateTask,
+  handleAddExampleTasks,
+  taskCount,
   statusTab,
   setStatusTab,
   openTasks,
@@ -458,6 +459,25 @@ export function TasksWorkspaceView({
                     </div>
                   ))}
                 </div>
+              </div>
+            )}
+
+            {taskCount === 0 && (
+              <div className="bg-blue-50/70 border border-blue-100 rounded-2xl p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">New to Cadence?</h2>
+                  <p className="text-xs text-slate-600 mt-1">
+                    Add a few example tasks to explore priorities, deadlines, and groups. You can edit or delete them anytime.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleAddExampleTasks}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1D63ED] text-white text-xs font-semibold hover:bg-[#1E40AF] shrink-0"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  Add example tasks
+                </button>
               </div>
             )}
 

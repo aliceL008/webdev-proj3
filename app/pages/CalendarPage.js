@@ -1,7 +1,11 @@
 'use client';
 
 import { useMemo } from 'react';
-import { Sparkles, CalendarPlus, X } from 'lucide-react';
+import { Sparkles, CalendarPlus, X, ChevronLeft, ChevronRight } from 'lucide-react';
+
+const START_HOUR = 6;
+const END_HOUR = 22;
+const HOUR_HEIGHT = 56;
 
 function getLocalISODate(offsetDays = 0) {
   const date = new Date();
@@ -22,6 +26,24 @@ function formatDisplayDate(isoDate) {
   });
 }
 
+function parseLocalISODate(isoDate) {
+  const [year, month, day] = (isoDate || getLocalISODate()).split('-').map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function toLocalISODate(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addDays(isoDate, amount) {
+  const date = parseLocalISODate(isoDate);
+  date.setDate(date.getDate() + amount);
+  return toLocalISODate(date);
+}
+
 function formatTime12h(time24) {
   if (!time24) return '5:00 PM';
   const [hour, minute] = time24.split(':').map(Number);
@@ -29,6 +51,17 @@ function formatTime12h(time24) {
   const suffix = hour >= 12 ? 'PM' : 'AM';
   const hour12 = hour % 12 === 0 ? 12 : hour % 12;
   return `${hour12}:${String(minute || 0).padStart(2, '0')} ${suffix}`;
+}
+
+function timeToMinutes(time24) {
+  const [hours, minutes] = (time24 || '17:00').split(':').map(Number);
+  return (Number.isFinite(hours) ? hours : 17) * 60 + (Number.isFinite(minutes) ? minutes : 0);
+}
+
+function formatHour(hour) {
+  const suffix = hour >= 12 ? 'PM' : 'AM';
+  const hour12 = hour % 12 || 12;
+  return `${hour12} ${suffix}`;
 }
 
 export default function CalendarWorkspaceView({
@@ -45,13 +78,25 @@ export default function CalendarWorkspaceView({
   onApplyRecommendation
 }) {
   const weekDays = useMemo(() => {
-    return Array.from({ length: 7 }, (_, i) => getLocalISODate(i));
-  }, []);
+    const firstDay = parseLocalISODate(anchorDate);
+    firstDay.setDate(firstDay.getDate() - firstDay.getDay());
+    return Array.from({ length: 7 }, (_, i) => {
+      const date = new Date(firstDay);
+      date.setDate(firstDay.getDate() + i);
+      return toLocalISODate(date);
+    });
+  }, [anchorDate]);
+
+  const weekLabel = `${parseLocalISODate(weekDays[0]).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric'
+  })} – ${parseLocalISODate(weekDays[6]).toLocaleDateString('en-US', {
+    month: 'short', day: 'numeric', year: 'numeric'
+  })}`;
 
   const scheduledTasks = tasks.filter((t) => t.status !== 'Done');
 
   return (
-    <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Calendar & Smart Schedule</h1>
@@ -124,82 +169,185 @@ export default function CalendarWorkspaceView({
         </div>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
-        {weekDays.map((dayISO) => {
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Previous week"
+            title="Previous week"
+            onClick={() => setAnchorDate(addDays(anchorDate, -7))}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setAnchorDate(getLocalISODate())}
+            className="px-3 h-9 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            aria-label="Next week"
+            title="Next week"
+            onClick={() => setAnchorDate(addDays(anchorDate, 7))}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+        <h2 className="text-sm font-semibold text-slate-800" aria-live="polite">{weekLabel}</h2>
+      </div>
+
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+        <div className="min-w-[1120px]">
+          <div className="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))] border-b border-slate-200 bg-white">
+            <div className="flex items-end justify-center pb-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              Local
+            </div>
+            {weekDays.map((dayISO) => {
+              const dayDate = parseLocalISODate(dayISO);
+              const isToday = dayISO === getLocalISODate();
+              const isSelected = dayISO === anchorDate;
+              return (
+                <button
+                  key={dayISO}
+                  type="button"
+                  onClick={() => setAnchorDate(dayISO)}
+                  className={`m-1.5 min-h-[76px] rounded-xl border px-3 py-2 text-left transition-colors ${
+                    isSelected || isToday
+                      ? 'border-blue-200 bg-blue-50/70'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    {dayDate.toLocaleDateString('en-US', { weekday: 'short' })}
+                  </span>
+                  <span className={`mt-1 block text-2xl leading-none font-bold ${isToday ? 'text-[#1D63ED]' : 'text-slate-800'}`}>
+                    {dayDate.getDate()}
+                  </span>
+                  {isToday && <span className="mt-1 block text-[10px] font-semibold text-[#1D63ED]">Today</span>}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-[4.5rem_repeat(7,minmax(0,1fr))]">
+            <div className="relative">
+              {Array.from({ length: END_HOUR - START_HOUR }, (_, index) => {
+                const hour = START_HOUR + index;
+                return (
+                  <div
+                    key={hour}
+                    className="border-b border-slate-100 pr-2 text-right text-[10px] font-medium text-slate-500"
+                    style={{ height: HOUR_HEIGHT }}
+                  >
+                    <span className="relative -top-2.5 bg-white pl-1">{formatHour(hour)}</span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {weekDays.map((dayISO) => {
           const dayTasks = scheduledTasks.filter(
             (t) => (t.scheduledDate || t.deadline) === dayISO
           );
           const dayMeetings = meetings.filter((m) => m.date === dayISO);
-          const isToday = dayISO === getLocalISODate(0);
+              const totalHeight = (END_HOUR - START_HOUR) * HOUR_HEIGHT;
+              const events = [
+                ...dayMeetings.map((meeting) => ({
+                  ...meeting,
+                  type: 'meeting',
+                  time: meeting.startTime || '10:00',
+                  duration: meeting.endTime
+                    ? Math.max(15, timeToMinutes(meeting.endTime) - timeToMinutes(meeting.startTime || '10:00'))
+                    : 60
+                })),
+                ...dayTasks.map((task) => ({
+                  ...task,
+                  type: 'task',
+                  time: task.scheduledTime || task.deadlineTime || '17:00',
+                  duration: Math.max(30, Number(task.durationMinutes) || 45)
+                }))
+              ].sort((a, b) => timeToMinutes(a.time) - timeToMinutes(b.time));
+
+              const laneEnds = [];
+              const positionedEvents = events.map((event) => {
+                const start = timeToMinutes(event.time);
+                let lane = laneEnds.findIndex((end) => end <= start);
+                if (lane === -1) lane = laneEnds.length;
+                laneEnds[lane] = start + event.duration;
+                return { ...event, start, lane };
+              });
+              const laneCount = Math.max(1, laneEnds.length);
 
           return (
             <div
               key={dayISO}
-              onClick={() => setAnchorDate(dayISO)}
-              className={`bg-white border rounded-2xl p-3 min-h-[240px] flex flex-col gap-2 ${
-                isToday ? 'border-[#1D63ED] ring-1 ring-blue-100' : 'border-slate-200/90'
-              }`}
+              className="relative border-l border-slate-200"
+              style={{ height: totalHeight }}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                <span
-                  className={`text-xs font-semibold ${
-                    isToday ? 'text-[#1D63ED]' : 'text-slate-700'
-                  }`}
-                >
-                  {formatDisplayDate(dayISO)}
-                </span>
-                {isToday && (
-                  <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-blue-50 text-[#1D63ED]">
-                    Today
-                  </span>
-                )}
-              </div>
+              {Array.from({ length: END_HOUR - START_HOUR }, (_, index) => {
+                const hour = START_HOUR + index;
+                return (
+                  <button
+                    key={hour}
+                    type="button"
+                    aria-label={`Schedule a meeting on ${formatDisplayDate(dayISO)} at ${formatHour(hour)}`}
+                    onClick={() => onOpenNewMeeting(dayISO, `${String(hour).padStart(2, '0')}:00`)}
+                    className="absolute left-0 right-0 border-b border-slate-100 hover:bg-blue-50/30"
+                    style={{ top: index * HOUR_HEIGHT, height: HOUR_HEIGHT }}
+                  />
+                );
+              })}
 
-              <div className="space-y-1.5 flex-1">
-                {dayMeetings.map((m) => (
+              {positionedEvents.map((event) => {
+                const rawTop = ((event.start - START_HOUR * 60) / 60) * HOUR_HEIGHT;
+                const top = Math.max(0, Math.min(totalHeight - 34, rawTop));
+                const height = Math.max(34, Math.min(140, (event.duration / 60) * HOUR_HEIGHT));
+                const width = 100 / laneCount;
+                const left = width * event.lane;
+                const eventLabel = `${formatTime12h(event.time)} · ${event.title}`;
+                const cardClass = event.type === 'meeting'
+                  ? 'bg-indigo-50 border-indigo-200 text-indigo-950 hover:bg-indigo-100'
+                  : 'bg-blue-50 border-blue-200 text-slate-800 hover:bg-blue-100';
+                const eventContent = (
+                  <>
+                    <span className="block truncate font-semibold">{event.title}</span>
+                    <span className="mt-0.5 block truncate text-[10px] opacity-75">
+                      {formatTime12h(event.time)}{event.type === 'task' ? ` · ${event.priority || 'Medium'}` : ''}
+                    </span>
+                  </>
+                );
+
+                return event.type === 'task' ? (
+                  <button
+                    key={`${event.type}-${event.id}`}
+                    type="button"
+                    title={eventLabel}
+                    onClick={() => onOpenTask(event.id)}
+                    className={`absolute z-10 overflow-hidden rounded-md border px-1.5 py-1 text-left text-[10px] leading-tight shadow-sm ${cardClass}`}
+                    style={{ top, height, left: `calc(${left}% + 2px)`, width: `calc(${width}% - 4px)` }}
+                  >
+                    {eventContent}
+                  </button>
+                ) : (
                   <div
-                    key={m.id}
-                    className="p-2 rounded-lg bg-indigo-50/80 border border-indigo-200/80 text-[11px]"
+                    key={`${event.type}-${event.id}`}
+                    title={eventLabel}
+                    className={`absolute z-10 overflow-hidden rounded-md border px-1.5 py-1 text-[10px] leading-tight shadow-sm ${cardClass}`}
+                    style={{ top, height, left: `calc(${left}% + 2px)`, width: `calc(${width}% - 4px)` }}
                   >
-                    <p className="font-semibold text-indigo-950 truncate">{m.title}</p>
-                    <p className="text-indigo-600">{formatTime12h(m.startTime)}</p>
+                    {eventContent}
                   </div>
-                ))}
-
-                {dayTasks.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenTask(t.id);
-                    }}
-                    className="w-full text-left p-2 rounded-lg bg-slate-50 hover:bg-blue-50/60 border border-slate-200/80 text-[11px] space-y-0.5 transition-colors"
-                  >
-                    <p className="font-medium text-slate-800 line-clamp-2">{t.title}</p>
-                    <div className="flex items-center justify-between text-[10px] text-slate-500">
-                      <span>{formatTime12h(t.scheduledTime || t.deadlineTime)}</span>
-                      <span className="font-medium">{t.priority}</span>
-                    </div>
-                  </button>
-                ))}
-
-                {dayMeetings.length === 0 && dayTasks.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onOpenNewMeeting(dayISO);
-                    }}
-                    className="w-full py-6 text-[11px] text-slate-300 hover:text-slate-500 text-center"
-                  >
-                    + Add sync
-                  </button>
-                )}
-              </div>
+                );
+              })}
             </div>
           );
-        })}
+            })}
+          </div>
+        </div>
       </div>
     </div>
   );

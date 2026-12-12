@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Home,
   Table2,
@@ -54,7 +54,6 @@ import {
 const STATUSES = ['To do', 'In progress', 'Waiting on', 'Done'];
 const PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'];
 const RECURRENCE_OPTIONS = ['One-time', 'Daily', 'Weekly', 'Monthly'];
-const DEFAULT_PROJECTS = ['Product Core', 'Operations', 'Design & Brand', 'Engineering'];
 
 const STATUS_STYLES = {
   'To do': 'bg-slate-100 text-slate-700 border-slate-200',
@@ -142,12 +141,18 @@ export function TeamAvailabilityView({
   const [copiedInvite, setCopiedInvite] = useState(false);
 
   const groupNames = useMemo(() => {
-    const names = new Set(DEFAULT_PROJECTS);
+    const names = new Set();
     tasks.forEach((t) => {
       if (t.project) names.add(t.project);
     });
     return Array.from(names);
   }, [tasks]);
+
+  useEffect(() => {
+    if (selectedGroupFilter !== 'all' && !groupNames.includes(selectedGroupFilter)) {
+      setSelectedGroupFilter('all');
+    }
+  }, [groupNames, selectedGroupFilter]);
 
   const workspaceTasks = useMemo(() => {
     if (selectedGroupFilter === 'all') return tasks;
@@ -380,6 +385,11 @@ export function TeamAvailabilityView({
                 {grp}
               </button>
             ))}
+            {groupNames.length === 0 && (
+              <span className="text-slate-400 px-2 py-1">
+                No groups yet — add a group to a task to create one.
+              </span>
+            )}
           </div>
         </div>
 
@@ -421,15 +431,21 @@ export function TeamAvailabilityView({
                   </p>
                 </div>
               ))}
+            {workspaceTasks.every((task) => !(task.history || []).length) && (
+              <p className="text-slate-400">No group activity yet.</p>
+            )}
           </div>
         </section>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {members.map((m) => {
+            const isCurrentMember = m.id === currentMember?.id;
+            const memberName = isCurrentMember ? currentMember.name : m.name;
+            const memberEmail = isCurrentMember ? currentMember.email : m.email;
             const assignedTasks = workspaceTasks.filter(
               (t) => t.status !== 'Done' && (t.assignees || []).includes(m.id)
             );
-            const initials = (m.name || '?')
+            const initials = (memberName || '?')
               .split(' ')
               .filter(Boolean)
               .slice(0, 2)
@@ -450,7 +466,7 @@ export function TeamAvailabilityView({
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-semibold text-slate-900 truncate">
-                            {m.name}
+                            {memberName}
                           </span>
                           {m.status === 'invited' && (
                             <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-700 border border-amber-200 text-[11px] font-medium">
@@ -459,7 +475,7 @@ export function TeamAvailabilityView({
                           )}
                         </div>
                         <p className="text-slate-500 truncate mt-0.5">
-                          {m.role} · {m.email}
+                          {isCurrentMember ? 'Owner' : m.role} · {memberEmail}
                         </p>
                       </div>
                     </div>

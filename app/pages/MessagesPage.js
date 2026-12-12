@@ -118,11 +118,13 @@ function isOverdue(task) {
 // ============================================================================
 
 export function MessagesAndMeetingsView({
+  workspaceName,
   members,
   currentMember,
   tasks,
   meetings,
   messages,
+  channels,
   activeChannelId,
   setActiveChannelId,
   messageDraft,
@@ -131,15 +133,16 @@ export function MessagesAndMeetingsView({
   setAttachedTaskRefId,
   showTaskPickerInChat,
   setShowTaskPickerInChat,
+  onCreateChannel,
   onSendMessage,
   onOpenTask,
   onOpenNewMeeting
 }) {
-  const channels = [
-    { id: 'general', label: '# general' },
-    { id: 'product', label: '# product-core' },
-    { id: 'operations', label: '# operations' }
-  ];
+  const [newChannelName, setNewChannelName] = useState('');
+  const [showNewChannelForm, setShowNewChannelForm] = useState(false);
+  const channelList = channels || [];
+  const selectedChannel = channelList.find((channel) => channel.id === activeChannelId);
+  const isAssistant = activeChannelId === 'assistant';
 
   const channelMessages = useMemo(
     () => (messages || []).filter((m) => (m.channelId || 'general') === activeChannelId),
@@ -155,23 +158,84 @@ export function MessagesAndMeetingsView({
     <div className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-5 text-xs">
       <aside className="lg:col-span-4 bg-white border border-slate-200/90 rounded-2xl p-4 space-y-5 shadow-2xs h-fit">
         <div className="space-y-1.5">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 px-2">
-            Channels
-          </p>
-          {channels.map((ch) => (
+          <div className="flex items-center justify-between px-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Channels
+            </p>
             <button
-              key={ch.id}
               type="button"
-              onClick={() => setActiveChannelId(ch.id)}
-              className={`w-full text-left px-3 py-2 rounded-xl font-medium transition-colors ${
-                activeChannelId === ch.id
-                  ? 'bg-blue-50 text-[#1D63ED] font-semibold'
-                  : 'text-slate-700 hover:bg-slate-50'
-              }`}
+              onClick={() => setShowNewChannelForm((shown) => !shown)}
+              className="inline-flex items-center gap-1 text-[#1D63ED] font-semibold hover:underline"
             >
-              {ch.label}
+              <Plus className="w-3.5 h-3.5" /> Add
             </button>
-          ))}
+          </div>
+          {showNewChannelForm && (
+            <form
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const created = await onCreateChannel(newChannelName);
+                if (created) {
+                  setNewChannelName('');
+                  setShowNewChannelForm(false);
+                }
+              }}
+              className="flex items-center gap-1.5 px-1"
+            >
+              <input
+                autoFocus
+                value={newChannelName}
+                onChange={(event) => setNewChannelName(event.target.value)}
+                placeholder="Channel name"
+                aria-label="Channel name"
+                maxLength={40}
+                className="min-w-0 flex-1 border border-slate-200 rounded-lg px-2.5 py-1.5 focus:outline-none focus:border-[#1D63ED]"
+              />
+              <button
+                type="submit"
+                disabled={!newChannelName.trim()}
+                className="px-2.5 py-1.5 rounded-lg bg-[#1D63ED] text-white font-semibold disabled:opacity-40"
+              >
+                Create
+              </button>
+            </form>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveChannelId('assistant');
+              setAttachedTaskRefId('');
+            }}
+            className={`w-full text-left px-3 py-2 rounded-xl font-medium transition-colors inline-flex items-center gap-2 ${
+              isAssistant ? 'bg-violet-50 text-violet-700 font-semibold' : 'text-slate-700 hover:bg-slate-50'
+            }`}
+          >
+            <Sparkles className="w-3.5 h-3.5" /> Cadence AI
+          </button>
+
+          <div className="pt-2 space-y-0.5">
+            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 px-3 pb-1">
+              {workspaceName || 'Workspace'}
+            </p>
+            {channelList.map((channel) => (
+              <button
+                key={channel.id}
+                type="button"
+                onClick={() => {
+                  setActiveChannelId(channel.id);
+                  setAttachedTaskRefId('');
+                }}
+                className={`w-full text-left px-3 py-2 rounded-xl font-medium transition-colors ${
+                  activeChannelId === channel.id
+                    ? 'bg-blue-50 text-[#1D63ED] font-semibold'
+                    : 'text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                # {channel.name}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="border-t border-slate-100 pt-4 space-y-2.5">
@@ -210,20 +274,24 @@ export function MessagesAndMeetingsView({
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div>
             <h1 className="text-sm font-semibold text-slate-900">
-              {channels.find((c) => c.id === activeChannelId)?.label || '# general'}
+              {isAssistant ? 'Cadence AI' : `# ${selectedChannel?.name || 'general'}`}
             </h1>
             <p className="text-slate-500 text-[11px]">
-              {members.length} collaborators in workspace · Posting as {currentMember?.name || 'Jordan Patel'}
+              {isAssistant
+                ? 'Ask for help with planning, tasks, and team workflows.'
+                : `${members.length} workspace members · Posting as ${currentMember?.name || 'My Account'}`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onOpenNewMeeting}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D63ED] text-white font-medium hover:bg-[#1E40AF]"
-          >
-            <Video className="w-3.5 h-3.5" />
-            <span>Schedule sync</span>
-          </button>
+          {!isAssistant && (
+            <button
+              type="button"
+              onClick={onOpenNewMeeting}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D63ED] text-white font-medium hover:bg-[#1E40AF]"
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Schedule sync</span>
+            </button>
+          )}
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto max-h-[340px] pr-1">
@@ -239,7 +307,11 @@ export function MessagesAndMeetingsView({
               return (
                 <div
                   key={msg.id}
-                  className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 space-y-1.5"
+                  className={`p-3 rounded-xl border space-y-1.5 ${
+                    msg.senderId === 'cadence-ai'
+                      ? 'bg-violet-50 border-violet-100'
+                      : 'bg-slate-50 border-slate-200/70'
+                  }`}
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-slate-900">{msg.senderName}</span>
@@ -250,7 +322,7 @@ export function MessagesAndMeetingsView({
                       })}
                     </span>
                   </div>
-                  {msg.text && <p className="text-slate-700 leading-relaxed">{msg.text}</p>}
+                  {msg.text && <p className="text-slate-700 leading-relaxed whitespace-pre-wrap">{msg.text}</p>}
                   {refTask && (
                     <button
                       type="button"
@@ -275,7 +347,7 @@ export function MessagesAndMeetingsView({
           }}
           className="border-t border-slate-100 pt-3 space-y-2"
         >
-          {attachedTask && (
+          {!isAssistant && attachedTask && (
             <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-blue-50 text-[#1D63ED] border border-blue-200">
               <span className="font-medium">Linked task: {attachedTask.title}</span>
               <button
@@ -288,7 +360,7 @@ export function MessagesAndMeetingsView({
             </div>
           )}
 
-          {showTaskPickerInChat && (
+          {!isAssistant && showTaskPickerInChat && (
             <select
               value={attachedTaskRefId}
               onChange={(e) => setAttachedTaskRefId(e.target.value)}
@@ -304,28 +376,28 @@ export function MessagesAndMeetingsView({
           )}
 
           <div className="flex items-center gap-2">
-            <button
+            {!isAssistant && <button
               type="button"
               onClick={() => setShowTaskPickerInChat((prev) => !prev)}
               title="Reference a task"
               className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50"
             >
               <Link2 className="w-4 h-4" />
-            </button>
+            </button>}
             <input
               type="text"
               value={messageDraft}
               onChange={(e) => setMessageDraft(e.target.value)}
-              placeholder="Send a message to the channel..."
+              placeholder={isAssistant ? 'Ask Cadence AI...' : 'Send a message to the channel...'}
               className="flex-1 border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:border-[#1D63ED]"
             />
             <button
               type="submit"
-              disabled={!messageDraft.trim() && !attachedTaskRefId}
+              disabled={!messageDraft.trim() && (!attachedTaskRefId || isAssistant)}
               className="px-4 py-2 rounded-xl bg-[#1D63ED] text-white font-semibold hover:bg-[#1E40AF] disabled:opacity-40 inline-flex items-center gap-1.5"
             >
-              <span>Send</span>
-              <Send className="w-3.5 h-3.5" />
+              <span>{isAssistant ? 'Ask' : 'Send'}</span>
+              {isAssistant ? <Sparkles className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
             </button>
           </div>
         </form>

@@ -14,7 +14,8 @@ export default function AppHeader({
   undoStack,
   setShowJumpModal,
   unreadNotifCount,
-  userProfile
+  userProfile,
+  isGuest
 }) {
   return (
       <header className="sticky top-0 z-30 bg-white border-b border-slate-200/90 px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
@@ -105,7 +106,7 @@ export default function AppHeader({
             onClick={() => setActiveView('settings')}
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white border border-slate-200 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors"
           >
-            <span>{userProfile.displayName}</span>
+            <span>{isGuest ? 'Guest · Sign in to save' : userProfile.displayName}</span>
           </button>
         </div>
       </header>

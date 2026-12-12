@@ -54,7 +54,6 @@ import {
 const STATUSES = ['To do', 'In progress', 'Waiting on', 'Done'];
 const PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'];
 const RECURRENCE_OPTIONS = ['One-time', 'Daily', 'Weekly', 'Monthly'];
-const DEFAULT_PROJECTS = ['Product Core', 'Operations', 'Design & Brand', 'Engineering'];
 
 const STATUS_STYLES = {
   'To do': 'bg-slate-100 text-slate-700 border-slate-200',
@@ -119,16 +118,20 @@ function isOverdue(task) {
 
 export function TaskDetailPageView({
   task,
+  isSplitPane = false,
   members,
+  channels,
   meetings,
   allProjects,
   currentUserName,
   originView,
   onBackToOrigin,
+  onCloseTaskPane,
   onNavigateToTasks,
   onUpdateTask,
   onDeleteTask,
   onAddComment,
+  onOpenChannel,
   onScheduleMeetingForTask
 }) {
   const [isEditingSummary, setIsEditingSummary] = useState(false);
@@ -137,7 +140,7 @@ export function TaskDetailPageView({
     description: task.description || task.initialDescription || '',
     status: task.status || 'To do',
     priority: task.priority || 'Medium',
-    project: task.project || 'Product Core',
+    project: task.project || '',
     deadline: task.deadline || '',
     deadlineTime: task.deadlineTime || '17:00',
     recurrence: task.recurrence || 'One-time',
@@ -276,7 +279,7 @@ export function TaskDetailPageView({
   };
 
   return (
-    <div className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+    <div className={`w-full mx-auto px-4 sm:px-6 py-6 space-y-6 ${isSplitPane ? 'max-w-none' : 'max-w-5xl'}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs">
           <button
@@ -294,7 +297,7 @@ export function TaskDetailPageView({
             onClick={() => onNavigateToTasks(task.project)}
             className="font-medium text-slate-600 hover:text-[#1D63ED] px-1.5 py-0.5 rounded hover:bg-blue-50/70 transition-colors"
           >
-            {task.project || 'Product Core'}
+            {task.project || 'No group'}
           </button>
 
           <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -312,14 +315,27 @@ export function TaskDetailPageView({
           <span className="font-semibold text-slate-900 px-1.5 py-0.5">{task.title}</span>
         </nav>
 
-        <button
-          type="button"
-          onClick={() => onDeleteTask(task)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium"
-        >
-          <Trash2 className="w-3.5 h-3.5" />
-          <span>Delete task</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onDeleteTask(task)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-medium"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            <span>Delete task</span>
+          </button>
+          {isSplitPane && (
+            <button
+              type="button"
+              onClick={onCloseTaskPane}
+              aria-label="Close task pane"
+              title="Close task pane"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 1. TASK SUMMARY */}
@@ -371,7 +387,7 @@ export function TaskDetailPageView({
                     description: task.description || task.initialDescription || '',
                     status: task.status || 'To do',
                     priority: task.priority || 'Medium',
-                    project: task.project || 'Product Core',
+                    project: task.project || '',
                     deadline: task.deadline || '',
                     deadlineTime: task.deadlineTime || '17:00',
                     recurrence: task.recurrence || 'One-time',
@@ -746,9 +762,22 @@ export function TaskDetailPageView({
 
       {/* 3. DISCUSSION SECTION */}
       <section className="bg-white border border-slate-200/90 rounded-2xl p-5 sm:p-6 shadow-2xs space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-          <h2 className="text-sm font-semibold text-slate-900">Discussion</h2>
-          <span className="text-xs text-slate-400">{(task.comments || []).length} messages</span>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Discussion</h2>
+            <span className="text-xs text-slate-400">{(task.comments || []).length} messages</span>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="max-w-48 truncate text-xs text-slate-500"># {task.title}</span>
+            <button
+              type="button"
+              onClick={() => onOpenChannel(task.id)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-blue-50 text-[#1D63ED] border border-blue-200 font-medium hover:bg-blue-100/70"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>View channel</span>
+            </button>
+          </div>
         </div>
 
         <div className="space-y-2.5 text-xs">
@@ -969,11 +998,13 @@ export function TaskDetailPageView({
 export function TaskDetailDrawer({
   task,
   meetings,
+  channels,
   currentUserName,
   onClose,
   onUpdateTask,
   onDeleteTask,
   onAddComment,
+  onOpenChannel,
   onScheduleMeetingForTask
 }) {
   const [commentDraft, setCommentDraft] = useState('');
@@ -1004,7 +1035,7 @@ export function TaskDetailDrawer({
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4">
           <div className="space-y-1 min-w-0">
             <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              {task.project || 'Product Core'}
+              {task.project || 'No group'}
             </p>
             <h2 className="text-base font-bold text-slate-900 break-words">{task.title}</h2>
             <p className="font-mono text-[11px] text-slate-500">
@@ -1113,9 +1144,19 @@ export function TaskDetailDrawer({
         </div>
 
         <div className="border-t border-slate-100 pt-4 space-y-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Comments ({(task.comments || []).length})
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Comments ({(task.comments || []).length})
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenChannel(task.channelId || 'general', task.id)}
+              className="inline-flex items-center gap-1.5 text-[#1D63ED] font-medium hover:underline"
+            >
+              <MessageSquare className="w-3.5 h-3.5" /> View channel
+            </button>
+          </div>
+          <p className="text-[11px] text-slate-400">Discussion channel: # {task.title}</p>
           <div className="space-y-2 max-h-48 overflow-y-auto">
             {(task.comments || []).length === 0 ? (
               <p className="text-slate-400">No comments yet.</p>

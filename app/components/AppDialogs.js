@@ -2,17 +2,11 @@
 
 import { Search, X } from 'lucide-react';
 import { GuestCollaboratorPortalModal } from '../pages/TeamPage';
-import { TaskDetailDrawer } from '../pages/TaskDetailPage';
 
 export default function AppDialogs({
-  selectedTask,
   activeView,
-  meetings,
   currentMember,
-  setSelectedTaskId,
   handleUpdateTask,
-  handleDeleteTask,
-  handleAddComment,
   setMeetingModalState,
   guestPortalMember,
   tasks,
@@ -31,26 +25,6 @@ export default function AppDialogs({
 }) {
   return (
     <>
-      {selectedTask && activeView !== 'taskDetail' && (
-        <TaskDetailDrawer
-          task={selectedTask}
-          meetings={meetings}
-          currentUserName={currentMember.name}
-          onClose={() => setSelectedTaskId(null)}
-          onUpdateTask={handleUpdateTask}
-          onDeleteTask={handleDeleteTask}
-          onAddComment={(txt) => handleAddComment(selectedTask.id, txt)}
-          onScheduleMeetingForTask={() =>
-            setMeetingModalState({
-              date: selectedTask.deadline || getLocalISODate(0),
-              startTime: '11:00',
-              taskId: selectedTask.id,
-              title: `Sync: ${selectedTask.title}`
-            })
-          }
-        />
-      )}
-
       {guestPortalMember && (
         <GuestCollaboratorPortalModal
           member={guestPortalMember}

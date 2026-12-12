@@ -119,14 +119,16 @@ function isOverdue(task) {
 
 export function SettingsView({
   user,
+  isGuest,
+  guestMigrationError,
   userProfile,
   supabaseConnected,
   onSaveProfile,
   onAuth,
   onSignOut
 }) {
-  const [displayName, setDisplayName] = useState(userProfile?.displayName || 'Jordan Patel');
-  const [loginEmail, setLoginEmail] = useState(user?.email || 'jordan@cadence.app');
+  const [displayName, setDisplayName] = useState(userProfile?.displayName || user?.displayName || 'My Account');
+  const [loginEmail, setLoginEmail] = useState(user?.email || '');
   const [loginPassword, setLoginPassword] = useState('');
   const [authMode, setAuthMode] = useState('signIn');
   const [authStatus, setAuthStatus] = useState('');
@@ -138,8 +140,8 @@ export function SettingsView({
       <div className="border-b border-slate-200 pb-4">
         <h1 className="text-xl font-semibold text-slate-900">Workspace Settings & Auth</h1>
         <p className="text-xs text-slate-500 mt-0.5">
-          Backend mode: {supabaseConnected ? 'Supabase Auth' : 'Local Preview'} · User:{' '}
-          {user?.displayName || userProfile?.displayName || 'Jordan Patel'} ({user?.email || 'local-user'})
+          Backend mode: {isGuest ? 'Guest · saved on this device' : supabaseConnected ? 'Supabase Auth' : 'Local Preview'} · User:{' '}
+          {user?.displayName || userProfile?.displayName || 'My Account'} ({user?.email || 'guest'})
         </p>
       </div>
 
@@ -147,11 +149,19 @@ export function SettingsView({
         <div>
           <h2 className="text-sm font-semibold text-slate-900">Account</h2>
           <p className="text-slate-500 mt-0.5">
-            {supabaseConnected
-              ? 'Sign in or create an account with Supabase Auth.'
-              : 'Add your Supabase URL and public key to .env.local to enable account authentication.'}
+            {isGuest
+              ? 'Your work is saved on this device. Sign in or create an account to save it to your account.'
+              : supabaseConnected
+                ? 'Sign in or create an account with Supabase Auth.'
+                : 'Add your Supabase URL and public key to .env.local to enable account authentication.'}
           </p>
         </div>
+
+        {guestMigrationError && (
+          <p role="alert" className="text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+            {guestMigrationError}
+          </p>
+        )}
 
         {user?.email ? (
           <div className="flex flex-wrap items-center gap-3">
@@ -262,6 +272,22 @@ export function SettingsView({
                 {authMode === 'signUp' ? 'I already have an account' : 'Create an account'}
               </button>
             </div>
+            {supabaseConnected && (
+              <button
+                type="button"
+                onClick={async () => {
+                  setAuthStatus('Redirecting to Google…');
+                  try {
+                    await onAuth({ mode: 'google' });
+                  } catch (error) {
+                    setAuthStatus(error?.message || 'Google sign-in failed.');
+                  }
+                }}
+                className="w-full rounded-lg border border-slate-200 text-slate-700 font-medium py-2.5 hover:bg-slate-50"
+              >
+                Continue with Google
+              </button>
+            )}
             {authStatus && <p className="text-slate-600 font-medium">{authStatus}</p>}
           </form>
         )}
@@ -270,7 +296,7 @@ export function SettingsView({
       <form
         onSubmit={async (e) => {
           e.preventDefault();
-          await onSaveProfile({ ...userProfile, displayName: displayName.trim() || 'Jordan Patel' });
+          await onSaveProfile({ ...userProfile, displayName: displayName.trim() || 'My Account' });
           setSavedNotice(true);
           setTimeout(() => setSavedNotice(false), 1800);
         }}

@@ -1,4 +1,5 @@
 import './globals.css';
+import AppShell from './components/AppShell';
 
 export const metadata = {
   title: 'Cadence — Team Tasks, Calendar & Smart Scheduling',
@@ -8,7 +9,10 @@ export const metadata = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <AppShell />
+        {children}
+      </body>
     </html>
   );
 }

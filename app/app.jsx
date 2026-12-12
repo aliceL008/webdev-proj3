@@ -1,9 +1,10 @@
 'use client';
 
+import { useEffect } from 'react';
+import { usePathname } from 'next/navigation';
 import { useCadenceApp } from './hooks/useCadenceApp';
 import AppHeader from './components/AppHeader';
 import AppDialogs from './components/AppDialogs';
-import AuthPage from './components/AuthPage';
 import { TasksWorkspaceView } from './pages/TasksPage';
 import { TeamAvailabilityView } from './pages/TeamPage';
 import { TaskDetailPageView } from './pages/TaskDetailPage';
@@ -18,12 +19,15 @@ import { Home, CheckCircle2, Calendar as CalendarIcon, Users, MessageSquare } fr
 // ADD TASK COMPOSER CARD (METADATA & DOCS AT TOP, FREEFORM INPUTS BELOW)
 // ============================================================================
 export default function App() {
+  const pathname = usePathname();
   const {
     activeView,
     setActiveView,
     detailOriginView,
-    authReady,
+    setDetailOriginView,
     user,
+    isGuest,
+    guestMigrationError,
     userProfile,
     setUserProfile,
     workspaces,
@@ -35,6 +39,8 @@ export default function App() {
     tasks,
     meetings,
     messages,
+    channels,
+    ensureTaskDiscussionChannel,
     notifications,
     setNotifications,
     statusTab,
@@ -75,6 +81,7 @@ export default function App() {
     setAvailabilityDate,
     activeChannelId,
     setActiveChannelId,
+    handleCreateChannel,
     messageDraft,
     setMessageDraft,
     attachedTaskRefId,
@@ -94,6 +101,7 @@ export default function App() {
     currentMember,
     allProjects,
     handleCreateTask,
+    handleAddExampleTasks,
     handleUpdateTask,
     handleDeleteTask,
     handleUndo,
@@ -121,13 +129,44 @@ export default function App() {
     getLocalISODate,
   } = useCadenceApp();
 
+  const openTaskDiscussion = async (taskId) => {
+    const task = tasks.find((item) => item.id === taskId);
+    if (!task) return;
+    const channel = await ensureTaskDiscussionChannel(task);
+    if (task.channelId !== channel.id) {
+      await handleUpdateTask(task.id, { channelId: channel.id }, `Linked discussion to #${channel.name}`);
+    }
+    setActiveChannelId(channel.id);
+    setAttachedTaskRefId(task.id);
+    setActiveView('messages');
+  };
+
+  useEffect(() => {
+    const taskDetailMatch = pathname.match(/^\/tasks\/([^/]+)\/?$/);
+    if (taskDetailMatch) {
+      let taskId = taskDetailMatch[1];
+      try {
+        taskId = decodeURIComponent(taskId);
+      } catch {}
+      setSelectedTaskId(taskId);
+      setDetailOriginView('tasks');
+      setActiveView('taskDetail', taskId);
+      return;
+    }
+
+    const pathViews = {
+      '/': 'home',
+      '/tasks': 'tasks',
+      '/calendar': 'calendar',
+      '/collaborators': 'team',
+      '/messages': 'messages',
+      '/notifications': 'notifications',
+      '/settings': 'settings'
+    };
+    setActiveView(pathViews[pathname] || 'home');
+  }, [pathname, setActiveView, setDetailOriginView, setSelectedTaskId]);
+
   const supabaseConnected = Boolean(supabase);
-  if (supabaseConnected && !authReady) {
-    return <AuthPage loading />;
-  }
-  if (supabaseConnected && !user) {
-    return <AuthPage onAuth={handleSupabaseAuth} />;
-  }
 
   const primaryNavItems = [
     { id: 'home', label: 'Overview', Icon: Home },
@@ -158,8 +197,15 @@ export default function App() {
         setShowJumpModal={setShowJumpModal}
         unreadNotifCount={unreadNotifCount}
         userProfile={userProfile}
+        isGuest={isGuest}
       />
-      <main className="flex-1 flex flex-col min-w-0">
+      <main className="flex-1 flex flex-col min-w-0 min-h-0">
+        <div className={selectedTask && activeView !== 'taskDetail'
+          ? 'grid grid-cols-1 lg:grid-cols-2 flex-1 min-h-0 min-w-0'
+          : 'flex-1 min-w-0'}>
+        <section className={selectedTask && activeView !== 'taskDetail'
+          ? 'order-last min-w-0 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto border-b lg:border-b-0 lg:border-l border-slate-200'
+          : 'min-w-0'}>
         {activeView === 'tasks' && (
           <TasksWorkspaceView
             activeDeadlineAlerts={activeDeadlineAlerts}
@@ -171,6 +217,8 @@ export default function App() {
             currentMember={currentMember}
             allProjects={allProjects}
             handleCreateTask={handleCreateTask}
+            handleAddExampleTasks={handleAddExampleTasks}
+            taskCount={tasks.length}
             statusTab={statusTab}
             setStatusTab={setStatusTab}
             openTasks={openTasks}
@@ -204,11 +252,15 @@ export default function App() {
           <TaskDetailPageView
             task={selectedTask}
             members={members}
+            channels={channels}
             meetings={meetings}
             allProjects={allProjects}
             currentUserName={currentMember.name}
             originView={detailOriginView}
-            onBackToOrigin={() => setActiveView(detailOriginView || 'home')}
+            onBackToOrigin={() => {
+              setSelectedTaskId(null);
+              setActiveView(detailOriginView || 'home');
+            }}
             onNavigateToTasks={(proj) => {
               setProjectFilter(proj || 'all');
               setActiveView('tasks');
@@ -216,6 +268,7 @@ export default function App() {
             onUpdateTask={handleUpdateTask}
             onDeleteTask={handleDeleteTask}
             onAddComment={(txt) => handleAddComment(selectedTask.id, txt)}
+            onOpenChannel={openTaskDiscussion}
             onScheduleMeetingForTask={() =>
               setMeetingModalState({
                 date: selectedTask.deadline || getLocalISODate(0),
@@ -243,8 +296,8 @@ export default function App() {
             setFilterScope={setCalendarScope}
             onUpdateTask={handleUpdateTask}
             onOpenTask={(id) => setSelectedTaskId(id)}
-            onOpenNewMeeting={(date) =>
-              setMeetingModalState({ date: date || getLocalISODate(0), startTime: '10:00' })
+            onOpenNewMeeting={(date, startTime) =>
+              setMeetingModalState({ date: date || getLocalISODate(0), startTime: startTime || '10:00' })
             }
             onRunSmartSchedule={runSmartSchedule}
             showSmartAssistant={showSmartAssistant}
@@ -290,13 +343,16 @@ export default function App() {
 
         {activeView === 'messages' && (
           <MessagesAndMeetingsView
+            workspaceName={workspaces.find((workspace) => workspace.id === activeWorkspaceId)?.name || 'Workspace'}
             members={members}
             currentMember={currentMember}
             tasks={tasks}
             meetings={meetings}
             messages={messages}
+            channels={channels}
             activeChannelId={activeChannelId}
             setActiveChannelId={setActiveChannelId}
+            onCreateChannel={handleCreateChannel}
             messageDraft={messageDraft}
             setMessageDraft={setMessageDraft}
             attachedTaskRefId={attachedTaskRefId}
@@ -333,6 +389,8 @@ export default function App() {
         {activeView === 'settings' && (
           <SettingsView
             user={user}
+            isGuest={isGuest}
+            guestMigrationError={guestMigrationError}
             userProfile={userProfile}
             supabaseConnected={supabaseConnected}
             onAuth={handleSupabaseAuth}
@@ -349,17 +407,52 @@ export default function App() {
             }}
           />
         )}
+        </section>
+
+        {selectedTask && activeView !== 'taskDetail' && (
+          <section className="order-first min-w-0 lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto">
+            <TaskDetailPageView
+              task={selectedTask}
+              isSplitPane
+              members={members}
+              channels={channels}
+              meetings={meetings}
+              allProjects={allProjects}
+              currentUserName={currentMember.name}
+              originView={detailOriginView}
+              onBackToOrigin={() => {
+                setSelectedTaskId(null);
+                setActiveView(detailOriginView || 'home');
+              }}
+              onCloseTaskPane={() => setSelectedTaskId(null)}
+              onNavigateToTasks={(proj) => {
+                setProjectFilter(proj || 'all');
+                setActiveView('tasks');
+              }}
+              onUpdateTask={handleUpdateTask}
+              onDeleteTask={handleDeleteTask}
+              onAddComment={(txt) => handleAddComment(selectedTask.id, txt)}
+              onOpenChannel={openTaskDiscussion}
+              onScheduleMeetingForTask={() =>
+                setMeetingModalState({
+                  date: selectedTask.deadline || getLocalISODate(0),
+                  startTime: '11:00',
+                  taskId: selectedTask.id,
+                  attendees: selectedTask.assignees?.length ? selectedTask.assignees : [currentMember.id],
+                  title: `Sync: ${selectedTask.title}`,
+                  agenda: `Review progress and next steps for "${selectedTask.title}".`
+                })
+              }
+            />
+          </section>
+        )}
+        </div>
       </main>
 
       <AppDialogs
-        selectedTask={selectedTask}
         activeView={activeView}
-        meetings={meetings}
         currentMember={currentMember}
-        setSelectedTaskId={setSelectedTaskId}
         handleUpdateTask={handleUpdateTask}
-        handleDeleteTask={handleDeleteTask}
-        handleAddComment={handleAddComment}
         setMeetingModalState={setMeetingModalState}
         guestPortalMember={guestPortalMember}
         tasks={tasks}

@@ -9,7 +9,25 @@ import { supabase } from '../lib/supabaseClient';
 const STATUSES = ['To do', 'In progress', 'Waiting on', 'Done'];
 const PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'];
 const RECURRENCE_OPTIONS = ['One-time', 'Daily', 'Weekly', 'Monthly'];
-const DEFAULT_PROJECTS = ['Product Core', 'Operations', 'Design & Brand', 'Engineering'];
+const LEGACY_PREVIEW_RECORDS = {
+  members: ['m-marcus', 'm-priya'],
+  tasks: ['t-1', 't-2', 't-3', 't-4'],
+  meetings: ['mtg-1'],
+  messages: ['msg-1'],
+  notifications: ['n-1']
+};
+const GUEST_STORAGE_KEY = 'cadence-guest-workspaces-v1';
+const GUEST_MIGRATION_KEY = 'cadence-guest-migration-v1';
+
+function readGuestSnapshot(key = GUEST_STORAGE_KEY) {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value = window.localStorage.getItem(key);
+    return value ? JSON.parse(value) : null;
+  } catch {
+    return null;
+  }
+}
 
 const STATUS_STYLES = {
   'To do': 'bg-slate-100 text-slate-700 border-slate-200',
@@ -70,14 +88,18 @@ function isOverdue(task) {
 }
 
 export function useCadenceApp() {
-  const [activeView, setActiveView] = useState('home');
+  const [activeView, setActiveViewState] = useState('home');
   const [detailOriginView, setDetailOriginView] = useState('home');
   const [user, setUser] = useState(null);
+  const [isGuest, setIsGuest] = useState(false);
+  const [guestDataReady, setGuestDataReady] = useState(false);
+  const [guestMigrationPending, setGuestMigrationPending] = useState(false);
+  const [guestMigrationError, setGuestMigrationError] = useState('');
   const [authReady, setAuthReady] = useState(false);
   const [userProfile, setUserProfile] = useState({ displayName: 'My Account' });
 
   const [workspaces, setWorkspaces] = useState([{ id: 'ws-main', name: 'My Workspace' }]);
-  const [activeWorkspaceId, setActiveWorkspaceId] = useState('ws-main');
+  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState('ws-main');
   const [newWorkspaceName, setNewWorkspaceName] = useState('');
 
   const [members, setMembers] = useState([]);
@@ -85,6 +107,7 @@ export function useCadenceApp() {
   const [meetings, setMeetings] = useState([]);
   const [messages, setMessages] = useState([]);
   const [notifications, setNotifications] = useState([]);
+  const [channels, setChannels] = useState([{ id: 'general', name: 'general', isDefault: true }]);
 
   const [statusTab, setStatusTab] = useState('open');
   const [projectFilter, setProjectFilter] = useState('all');
@@ -123,10 +146,149 @@ export function useCadenceApp() {
   const quickComposerInputRef = useRef(null);
   const searchInputRef = useRef(null);
   const lastAuthUserIdRef = useRef(null);
+  const guestMigrationInFlightRef = useRef(false);
+
+  const buildGuestSnapshot = useCallback(() => {
+    const saved = readGuestSnapshot() || {};
+    return {
+      ...saved,
+      workspaces,
+      activeWorkspaceId,
+      userProfile,
+      workspaceData: {
+        ...(saved.workspaceData || {}),
+        [activeWorkspaceId]: {
+          members,
+          tasks,
+          meetings,
+          messages,
+          notifications,
+          channels: channels.filter((channel) => !channel.isDefault)
+        }
+      }
+    };
+  }, [workspaces, activeWorkspaceId, userProfile, members, tasks, meetings, messages, notifications, channels]);
+
+  const hydrateGuestWorkspace = useCallback((snapshot = readGuestSnapshot()) => {
+    const guestUser = {
+      id: 'guest-user',
+      uid: 'guest-user',
+      displayName: snapshot?.userProfile?.displayName || 'Guest'
+    };
+    const guestWorkspaces = snapshot?.workspaces?.length
+      ? snapshot.workspaces
+      : [{ id: 'ws-main', name: 'My Workspace' }];
+    const workspaceId = guestWorkspaces.some((workspace) => workspace.id === snapshot?.activeWorkspaceId)
+      ? snapshot.activeWorkspaceId
+      : guestWorkspaces[0].id;
+    const workspaceData = snapshot?.workspaceData?.[workspaceId] || {};
+    const owner = {
+      id: 'm-alice',
+      uid: guestUser.id,
+      name: guestUser.displayName,
+      email: '',
+      role: 'Owner',
+      workStart: '09:00',
+      workEnd: '17:30',
+      shareDetails: true,
+      status: 'active'
+    };
+
+    setUser(guestUser);
+    setIsGuest(true);
+    setUserProfile({ displayName: guestUser.displayName });
+    setWorkspaces(guestWorkspaces);
+    setActiveWorkspaceIdState(workspaceId);
+    setMembers(workspaceData.members?.length ? workspaceData.members : [owner]);
+    setTasks(workspaceData.tasks || []);
+    setMeetings(workspaceData.meetings || []);
+    setMessages(workspaceData.messages || []);
+    setNotifications(workspaceData.notifications || []);
+    setChannels([
+      { id: 'general', name: 'general', isDefault: true },
+      ...(workspaceData.channels || [])
+    ]);
+    setGuestDataReady(true);
+    setAuthReady(true);
+  }, []);
+
+  const setActiveWorkspaceId = useCallback((workspaceId) => {
+    if (!isGuest) {
+      setActiveWorkspaceIdState(workspaceId);
+      return;
+    }
+
+    const snapshot = buildGuestSnapshot();
+    const workspaceData = snapshot.workspaceData[workspaceId] || {};
+    const owner = {
+      id: 'm-alice',
+      uid: 'guest-user',
+      name: userProfile.displayName || 'Guest',
+      email: '',
+      role: 'Owner',
+      workStart: '09:00',
+      workEnd: '17:30',
+      shareDetails: true,
+      status: 'active'
+    };
+
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(
+          GUEST_STORAGE_KEY,
+          JSON.stringify({ ...snapshot, activeWorkspaceId: workspaceId })
+        );
+      } catch (error) {
+        console.warn('Could not save guest workspace:', error);
+      }
+    }
+
+    setActiveWorkspaceIdState(workspaceId);
+    setMembers(workspaceData.members?.length ? workspaceData.members : [owner]);
+    setTasks(workspaceData.tasks || []);
+    setMeetings(workspaceData.meetings || []);
+    setMessages(workspaceData.messages || []);
+    setNotifications(workspaceData.notifications || []);
+    setChannels([
+      { id: 'general', name: 'general', isDefault: true },
+      ...(workspaceData.channels || [])
+    ]);
+  }, [isGuest, buildGuestSnapshot, userProfile.displayName]);
+
+  useEffect(() => {
+    if (!isGuest || !guestDataReady || guestMigrationPending || typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(buildGuestSnapshot()));
+    } catch (error) {
+      console.warn('Could not save guest workspace:', error);
+    }
+  }, [isGuest, guestDataReady, guestMigrationPending, buildGuestSnapshot]);
+
+  const setActiveView = useCallback((view, taskId) => {
+    setActiveViewState(view);
+    if (typeof window === 'undefined') return;
+
+    const viewPaths = {
+      home: '/',
+      tasks: '/tasks',
+      calendar: '/calendar',
+      team: '/collaborators',
+      messages: '/messages',
+      notifications: '/notifications',
+      settings: '/settings'
+    };
+    const nextPath = view === 'taskDetail' && taskId
+      ? `/tasks/${encodeURIComponent(taskId)}`
+      : viewPaths[view];
+
+    if (nextPath && window.location.pathname !== nextPath) {
+      window.history.pushState({}, '', nextPath);
+    }
+  }, []);
 
   const upsertSupabaseRecord = useCallback(
     async (collectionName, recordId, payload, workspaceId = activeWorkspaceId) => {
-      if (!supabase || !user) return;
+      if (!supabase || !user || isGuest) return;
       try {
         const { error } = await supabase.from('cadence_records').upsert(
           {
@@ -148,12 +310,12 @@ export function useCadenceApp() {
         console.warn(`Supabase upsert (${collectionName}) exception:`, err);
       }
     },
-    [user, activeWorkspaceId]
+    [user, activeWorkspaceId, isGuest]
   );
 
   const deleteSupabaseRecord = useCallback(
     async (collectionName, recordId, workspaceId = activeWorkspaceId) => {
-      if (!supabase || !user) return;
+      if (!supabase || !user || isGuest) return;
       try {
         const { error } = await supabase
           .from('cadence_records')
@@ -168,255 +330,59 @@ export function useCadenceApp() {
         console.warn(`Supabase delete (${collectionName}) exception:`, err);
       }
     },
-    [user, activeWorkspaceId]
+    [user, activeWorkspaceId, isGuest]
   );
 
-  const seedInitialData = useCallback(async (uid) => {
-    const starterMembers = [
-      {
-        id: 'm-alice',
-        uid,
-        name: 'Jordan Patel',
-        email: 'jordan@cadence.app',
-        role: 'Product Lead',
-        workStart: '09:00',
-        workEnd: '17:30',
-        shareDetails: true,
-        status: 'active'
-      },
-      {
-        id: 'm-marcus',
-        name: 'Marcus Chen (Acme)',
-        email: 'marcus@acme.io',
-        role: 'Security Partner',
-        workStart: '09:30',
-        workEnd: '18:00',
-        shareDetails: true,
-        status: 'invited',
-        inviteToken: 'guest-marcus'
-      },
-      {
-        id: 'm-priya',
-        name: 'Priya Nair',
-        email: 'priya@cadence.app',
-        role: 'Staff Designer',
-        workStart: '09:00',
-        workEnd: '17:00',
-        shareDetails: true,
-        status: 'active'
-      }
-    ];
+  const seedInitialData = useCallback(async (uid, identity = {}) => {
+    const owner = {
+      id: 'm-alice',
+      uid,
+      name: identity.displayName || 'My Account',
+      email: identity.email || '',
+      role: 'Owner',
+      workStart: '09:00',
+      workEnd: '17:30',
+      shareDetails: true,
+      status: 'active'
+    };
 
-    const today = getLocalISODate(0);
-    const tomorrow = getLocalISODate(1);
-    const inThreeDays = getLocalISODate(3);
+    const workspace = { id: 'ws-main', name: 'My Workspace' };
+    setMembers([owner]);
+    setTasks([]);
+    setMeetings([]);
+    setMessages([]);
+    setNotifications([]);
+    setChannels([{ id: 'general', name: 'general', isDefault: true }]);
 
-    const starterTasks = [
-      {
-        id: 't-1',
-        title: 'Finalize vendor security questionnaire',
-        description:
-          'Waiting on Marcus to sign section 4. Share link is active so he can review without creating an account.',
-        notes: 'Waiting on Marcus to sign section 4.',
-        project: 'Operations',
-        assignees: ['m-marcus'],
-        priority: 'Urgent',
-        status: 'Waiting on',
-        startDate: today,
-        deadline: today,
-        deadlineTime: '16:00',
-        durationMinutes: 45,
-        estimatedHours: 1,
-        recurrence: 'One-time',
-        progress: 75,
-        links: [{ label: 'Security Portal', url: 'https://example.com/security' }],
-        attachments: [{ name: 'SOC2-Checklist.pdf', size: '420 KB' }],
-        comments: [],
-        history: [{ id: 'h-1', actor: 'Jordan Patel', action: 'Created task', timestamp: Date.now() - 7200000 }]
-      },
-      {
-        id: 't-2',
-        title: 'Send weekly stakeholder status digest',
-        description: 'Highlight Q4 launch milestones and open design sign-offs.',
-        notes: 'Highlight Q4 launch milestones and open design sign-offs.',
-        project: 'Product Core',
-        assignees: ['m-alice'],
-        priority: 'High',
-        status: 'To do',
-        startDate: today,
-        deadline: today,
-        deadlineTime: '17:00',
-        durationMinutes: 30,
-        estimatedHours: 0.5,
-        recurrence: 'Weekly',
-        progress: 20,
-        links: [],
-        attachments: [],
-        comments: [],
-        history: [{ id: 'h-2', actor: 'Jordan Patel', action: 'Created recurring task', timestamp: Date.now() - 3600000 }]
-      },
-      {
-        id: 't-3',
-        title: 'Prepare sprint review deck & demo script',
-        description: "Slides 1–4 drafted. Still need metrics screenshot from Tuesday's run.",
-        notes: "Slides 1–4 drafted. Still need metrics screenshot from Tuesday's run.",
-        project: 'Product Core',
-        assignees: ['m-alice'],
-        priority: 'High',
-        status: 'In progress',
-        startDate: today,
-        deadline: tomorrow,
-        deadlineTime: '11:00',
-        durationMinutes: 60,
-        estimatedHours: 1,
-        recurrence: 'One-time',
-        progress: 50,
-        links: [],
-        attachments: [],
-        comments: [],
-        history: [{ id: 'h-3', actor: 'Jordan Patel', action: 'Updated progress to 50%', timestamp: Date.now() - 1800000 }]
-      },
-      {
-        id: 't-4',
-        title: 'Review monthly cloud & SaaS spend report',
-        description: 'Compare seat count against active team members.',
-        notes: 'Compare seat count against active team members.',
-        project: 'Operations',
-        assignees: ['m-alice'],
-        priority: 'Medium',
-        status: 'To do',
-        startDate: today,
-        deadline: inThreeDays,
-        deadlineTime: '14:00',
-        durationMinutes: 45,
-        estimatedHours: 1,
-        recurrence: 'Monthly',
-        progress: 0,
-        links: [],
-        attachments: [],
-        comments: [],
-        history: [{ id: 'h-4', actor: 'Jordan Patel', action: 'Created task', timestamp: Date.now() - 900000 }]
-      }
-    ];
+    if (!supabase || !uid) return;
 
-    const starterMeetings = [
-      {
-        id: 'mtg-1',
-        title: 'Security Sign-off Sync',
-        date: today,
-        startTime: '14:00',
-        endTime: '14:30',
-        attendees: ['m-alice', 'm-marcus'],
-        taskId: 't-1'
-      }
-    ];
+    try {
+      const rows = [
+        { collection: 'workspaces', recordId: workspace.id, data: workspace },
+        { collection: 'members', recordId: owner.id, data: owner }
+      ].map(({ collection, recordId, data }) => ({
+        id: `${appId}:${uid}:ws-main:${collection}:${recordId}`,
+        owner_id: uid,
+        app_id: appId,
+        workspace_id: 'ws-main',
+        collection,
+        record_id: recordId,
+        data,
+        updated_at: new Date().toISOString()
+      }));
 
-    const starterMessages = [
-      {
-        id: 'msg-1',
-        channelId: 'general',
-        senderId: 'm-priya',
-        senderName: 'Priya Nair',
-        text: 'Design tokens for the Q4 launch are ready for review.',
-        taskRefId: 't-3',
-        createdAt: Date.now() - 5400000
-      }
-    ];
-
-    const starterNotifs = [
-      {
-        id: 'n-1',
-        type: 'deadline',
-        title: 'Upcoming deadline today',
-        body: 'Finalize vendor security questionnaire is due at 4:00 PM.',
-        taskId: 't-1',
-        read: false,
-        createdAt: Date.now() - 1200000
-      }
-    ];
-
-    setMembers(starterMembers);
-    setTasks(starterTasks);
-    setMeetings(starterMeetings);
-    setMessages(starterMessages);
-    setNotifications(starterNotifs);
-
-    if (supabase && uid) {
-      try {
-        const rows = [
-          {
-            id: `${appId}:${uid}:ws-main:workspaces:ws-main`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'workspaces',
-            record_id: 'ws-main',
-            data: { id: 'ws-main', name: 'My Workspace' },
-            updated_at: new Date().toISOString()
-          },
-          ...starterMembers.map((m) => ({
-            id: `${appId}:${uid}:ws-main:members:${m.id}`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'members',
-            record_id: m.id,
-            data: m,
-            updated_at: new Date().toISOString()
-          })),
-          ...starterTasks.map((t) => ({
-            id: `${appId}:${uid}:ws-main:tasks:${t.id}`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'tasks',
-            record_id: t.id,
-            data: t,
-            updated_at: new Date().toISOString()
-          })),
-          ...starterMeetings.map((mtg) => ({
-            id: `${appId}:${uid}:ws-main:meetings:${mtg.id}`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'meetings',
-            record_id: mtg.id,
-            data: mtg,
-            updated_at: new Date().toISOString()
-          })),
-          ...starterMessages.map((msg) => ({
-            id: `${appId}:${uid}:ws-main:messages:${msg.id}`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'messages',
-            record_id: msg.id,
-            data: msg,
-            updated_at: new Date().toISOString()
-          })),
-          ...starterNotifs.map((n) => ({
-            id: `${appId}:${uid}:ws-main:notifications:${n.id}`,
-            app_id: appId,
-            workspace_id: 'ws-main',
-            collection: 'notifications',
-            record_id: n.id,
-            data: n,
-            updated_at: new Date().toISOString()
-          }))
-        ].map((row) => ({ ...row, owner_id: uid }));
-
-        const { error } = await supabase
-          .from('cadence_records')
-          .upsert(rows, { onConflict: 'id' });
-        if (error) {
-          console.warn('Supabase initial seed error:', error.message);
-        }
-      } catch (err) {
-        console.warn('Supabase initial seed fallback:', err);
-      }
+      const { error } = await supabase
+        .from('cadence_records')
+        .upsert(rows, { onConflict: 'id' });
+      if (error) console.warn('Supabase workspace setup error:', error.message);
+    } catch (err) {
+      console.warn('Supabase workspace setup failed:', err);
     }
   }, []);
 
   useEffect(() => {
     if (!supabase) {
-      setUser({ id: 'local-user', uid: 'local-user', displayName: 'My Account' });
-      setAuthReady(true);
-      seedInitialData('local-user');
+      hydrateGuestWorkspace();
       return;
     }
 
@@ -426,27 +392,30 @@ export function useCadenceApp() {
       if (!authUser) {
         if (lastAuthUserIdRef.current !== null) {
           lastAuthUserIdRef.current = null;
-          setActiveWorkspaceId('ws-main');
+        }
+        const guestSnapshot = readGuestSnapshot(GUEST_MIGRATION_KEY) || readGuestSnapshot();
+        setGuestMigrationPending(false);
+        hydrateGuestWorkspace(guestSnapshot);
+        return;
+      }
+
+      const pendingGuestSnapshot = readGuestSnapshot(GUEST_MIGRATION_KEY);
+      setGuestMigrationPending(Boolean(pendingGuestSnapshot));
+      setIsGuest(Boolean(pendingGuestSnapshot));
+      setGuestMigrationError('');
+
+      if (lastAuthUserIdRef.current !== authUser.id) {
+        lastAuthUserIdRef.current = authUser.id;
+        if (!pendingGuestSnapshot) {
+          setActiveWorkspaceIdState('ws-main');
           setWorkspaces([{ id: 'ws-main', name: 'My Workspace' }]);
           setTasks([]);
           setMeetings([]);
           setMessages([]);
           setNotifications([]);
+          setChannels([{ id: 'general', name: 'general', isDefault: true }]);
           setMembers([]);
         }
-        setUser(null);
-        return;
-      }
-
-      if (lastAuthUserIdRef.current !== authUser.id) {
-        lastAuthUserIdRef.current = authUser.id;
-        setActiveWorkspaceId('ws-main');
-        setWorkspaces([{ id: 'ws-main', name: 'My Workspace' }]);
-        setTasks([]);
-        setMeetings([]);
-        setMessages([]);
-        setNotifications([]);
-        setMembers([]);
       }
 
       const nextUser = {
@@ -460,7 +429,10 @@ export function useCadenceApp() {
           'Cadence Member'
       };
       setUser(nextUser);
-      setUserProfile((previous) => ({ ...previous, displayName: nextUser.displayName }));
+      if (!pendingGuestSnapshot) {
+        setUserProfile((previous) => ({ ...previous, displayName: nextUser.displayName }));
+      }
+      setAuthReady(true);
     };
 
     const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
@@ -480,10 +452,131 @@ export function useCadenceApp() {
       mounted = false;
       authListener?.subscription?.unsubscribe();
     };
-  }, [seedInitialData]);
+  }, [hydrateGuestWorkspace]);
 
   useEffect(() => {
-    if (!authReady || !user || !supabase) return;
+    if (!authReady || !supabase || !user || !guestMigrationPending || guestMigrationInFlightRef.current) return;
+
+    const guestSnapshot = readGuestSnapshot(GUEST_MIGRATION_KEY);
+    if (!guestSnapshot) {
+      setGuestMigrationPending(false);
+      return;
+    }
+    guestMigrationInFlightRef.current = true;
+
+    const migrateGuestWorkspace = async () => {
+      try {
+        const { data: existingRows, error: lookupError } = await supabase
+          .from('cadence_records')
+          .select('record_id, data')
+          .eq('owner_id', user.id)
+          .eq('app_id', appId)
+          .eq('workspace_id', 'ws-main')
+          .eq('collection', 'workspaces');
+        if (lookupError) throw lookupError;
+
+        const existingWorkspaces = (existingRows || []).map((row) => ({
+          ...(row.data || {}),
+          id: row.data?.id || row.record_id
+        }));
+        const guestWorkspaces = guestSnapshot.workspaces?.length
+          ? guestSnapshot.workspaces
+          : [{ id: 'ws-main', name: 'My Workspace' }];
+        const mappedWorkspaces = guestWorkspaces.map((workspace, index) => ({
+          id: `ws-guest-${user.id.slice(0, 8)}-${index + 1}`,
+          name: existingWorkspaces.some((existing) => existing.name === workspace.name)
+            ? `${workspace.name} (Guest)`
+            : workspace.name
+        }));
+        const workspaceIdMap = new Map(
+          guestWorkspaces.map((workspace, index) => [workspace.id, mappedWorkspaces[index].id])
+        );
+        const ownerMember = {
+          id: 'm-alice',
+          uid: user.id,
+          name: userProfile.displayName || user.displayName || 'My Account',
+          email: user.email || '',
+          role: 'Owner',
+          workStart: '09:00',
+          workEnd: '17:30',
+          shareDetails: true,
+          status: 'active'
+        };
+        const rows = [];
+
+        mappedWorkspaces.forEach((workspace, index) => {
+          rows.push({
+            id: `${appId}:${user.id}:ws-main:workspaces:${workspace.id}`,
+            owner_id: user.id,
+            app_id: appId,
+            workspace_id: 'ws-main',
+            collection: 'workspaces',
+            record_id: workspace.id,
+            data: workspace,
+            updated_at: new Date().toISOString()
+          });
+
+          const sourceWorkspace = guestWorkspaces[index];
+          const sourceData = guestSnapshot.workspaceData?.[sourceWorkspace.id] || {};
+          const sourceMembers = sourceData.members?.length ? sourceData.members : [ownerMember];
+          const records = {
+            members: sourceMembers.map((member) => member.id === 'm-alice' ? ownerMember : member),
+            tasks: sourceData.tasks || [],
+            meetings: sourceData.meetings || [],
+            messages: sourceData.messages || [],
+            notifications: sourceData.notifications || [],
+            channels: (sourceData.channels || []).filter((channel) => !channel.isDefault)
+          };
+
+          Object.entries(records).forEach(([collection, items]) => {
+            items.forEach((item) => {
+              rows.push({
+                id: `${appId}:${user.id}:${workspace.id}:${collection}:${item.id}`,
+                owner_id: user.id,
+                app_id: appId,
+                workspace_id: workspace.id,
+                collection,
+                record_id: item.id,
+                data: item,
+                updated_at: new Date().toISOString()
+              });
+            });
+          });
+        });
+
+        if (rows.length) {
+          const { error } = await supabase
+            .from('cadence_records')
+            .upsert(rows, { onConflict: 'id' });
+          if (error) throw error;
+        }
+
+        const activeImportedWorkspace =
+          workspaceIdMap.get(guestSnapshot.activeWorkspaceId) || mappedWorkspaces[0]?.id;
+        window.localStorage.removeItem(GUEST_MIGRATION_KEY);
+        setWorkspaces([...existingWorkspaces, ...mappedWorkspaces]);
+        setActiveWorkspaceIdState(activeImportedWorkspace || 'ws-main');
+        setGuestMigrationError('');
+        setIsGuest(false);
+        setGuestMigrationPending(false);
+      } catch (error) {
+        console.error('Guest workspace migration failed:', error);
+        window.localStorage.removeItem(GUEST_MIGRATION_KEY);
+        setGuestMigrationError('We could not save your guest workspace yet. Your guest work is still saved on this device; try signing in again to retry.');
+        setGuestMigrationPending(false);
+        setIsGuest(true);
+        setUser({ id: 'guest-user', uid: 'guest-user', displayName: userProfile.displayName || 'Guest' });
+        await supabase.auth.signOut({ scope: 'local' });
+      } finally {
+        guestMigrationInFlightRef.current = false;
+      }
+    };
+
+    migrateGuestWorkspace();
+  }, [authReady, supabase, user, isGuest, guestMigrationPending, userProfile.displayName]);
+
+  useEffect(() => {
+    if (!authReady || !user || !supabase || isGuest || guestMigrationPending) return;
 
     let cancelled = false;
 
@@ -503,13 +596,29 @@ export function useCadenceApp() {
 
         if (!data || data.length === 0) {
           if (activeWorkspaceId === 'ws-main') {
-            await seedInitialData(user.id || user.uid);
+            await seedInitialData(user.id || user.uid, {
+              displayName: userProfile.displayName || user.displayName,
+              email: user.email
+            });
           } else {
-            setMembers([]);
+            const owner = {
+              id: 'm-alice',
+              uid: user.id || user.uid,
+              name: userProfile.displayName || user.displayName || 'My Account',
+              email: user.email || '',
+              role: 'Owner',
+              workStart: '09:00',
+              workEnd: '17:30',
+              shareDetails: true,
+              status: 'active'
+            };
+            setMembers([owner]);
             setTasks([]);
             setMeetings([]);
             setMessages([]);
             setNotifications([]);
+            setChannels([{ id: 'general', name: 'general', isDefault: true }]);
+            await upsertSupabaseRecord('members', owner.id, owner, activeWorkspaceId);
           }
           return;
         }
@@ -520,6 +629,7 @@ export function useCadenceApp() {
         const nextMeetings = [];
         const nextMessages = [];
         const nextNotifs = [];
+        const nextChannels = [];
 
         data.forEach((row) => {
           const item = { ...(row.data || {}), id: row.data?.id || row.record_id };
@@ -529,16 +639,69 @@ export function useCadenceApp() {
           else if (row.collection === 'meetings') nextMeetings.push(item);
           else if (row.collection === 'messages') nextMessages.push(item);
           else if (row.collection === 'notifications') nextNotifs.push(item);
+          else if (row.collection === 'channels') nextChannels.push(item);
         });
 
+        const legacyOwner = nextMembers.find((member) => member.uid === user.id) ||
+          nextMembers.find((member) => member.id === 'm-alice');
+        const owner = {
+          ...(legacyOwner || {}),
+          id: 'm-alice',
+          uid: user.id || user.uid,
+          name: userProfile.displayName || user.displayName || 'My Account',
+          email: user.email || '',
+          role: 'Owner',
+          status: 'active'
+        };
+        const cleanedMembers = [
+          owner,
+          ...nextMembers.filter(
+            (member) => member.id !== owner.id && !LEGACY_PREVIEW_RECORDS.members.includes(member.id)
+          )
+        ];
+        const cleanedTasks = nextTasks.filter(
+          (task) => !LEGACY_PREVIEW_RECORDS.tasks.includes(task.id)
+        );
+        const cleanedMeetings = nextMeetings.filter(
+          (meeting) => !LEGACY_PREVIEW_RECORDS.meetings.includes(meeting.id)
+        );
+        const cleanedMessages = nextMessages.filter(
+          (message) => !LEGACY_PREVIEW_RECORDS.messages.includes(message.id)
+        );
+        const cleanedNotifs = nextNotifs.filter(
+          (notification) => !LEGACY_PREVIEW_RECORDS.notifications.includes(notification.id)
+        );
+
+        const legacyRowsToDelete = Object.entries(LEGACY_PREVIEW_RECORDS).flatMap(
+          ([collection, recordIds]) =>
+            recordIds
+              .filter((recordId) => data.some((row) => row.collection === collection && row.record_id === recordId))
+              .map((recordId) => deleteSupabaseRecord(collection, recordId, activeWorkspaceId))
+        );
+        if (legacyRowsToDelete.length) await Promise.all(legacyRowsToDelete);
+
+        if (
+          !legacyOwner ||
+          legacyOwner.name !== owner.name ||
+          legacyOwner.email !== owner.email ||
+          legacyOwner.role !== owner.role ||
+          legacyOwner.uid !== owner.uid
+        ) {
+          await upsertSupabaseRecord('members', owner.id, owner, activeWorkspaceId);
+        }
+
         if (nextWorkspaces.length > 0) setWorkspaces(nextWorkspaces);
-        if (nextMembers.length > 0) setMembers(nextMembers);
-        setTasks(nextTasks);
-        setMeetings(nextMeetings);
-        nextMessages.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-        setMessages(nextMessages);
-        nextNotifs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        setNotifications(nextNotifs);
+        setMembers(cleanedMembers);
+        setTasks(cleanedTasks);
+        setMeetings(cleanedMeetings);
+        cleanedMessages.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+        setMessages(cleanedMessages);
+        cleanedNotifs.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+        setNotifications(cleanedNotifs);
+        setChannels([
+          { id: 'general', name: 'general', isDefault: true },
+          ...nextChannels.filter((channel) => channel.id !== 'general')
+        ]);
       } catch (err) {
         console.warn('Supabase load error:', err);
       }
@@ -566,7 +729,13 @@ export function useCadenceApp() {
       cancelled = true;
       supabase.removeChannel(channel);
     };
-  }, [authReady, user, activeWorkspaceId, seedInitialData]);
+  }, [authReady, user, isGuest, guestMigrationPending, userProfile.displayName, activeWorkspaceId, seedInitialData, deleteSupabaseRecord, upsertSupabaseRecord]);
+
+  useEffect(() => {
+    if (activeChannelId !== 'assistant' && !channels.some((channel) => channel.id === activeChannelId)) {
+      setActiveChannelId('general');
+    }
+  }, [channels, activeChannelId]);
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -614,7 +783,7 @@ export function useCadenceApp() {
   }, [members, user, userProfile.displayName]);
 
   const allProjects = useMemo(() => {
-    const set = new Set(DEFAULT_PROJECTS);
+    const set = new Set();
     tasks.forEach((t) => {
       if (t.project) set.add(t.project);
     });
@@ -635,7 +804,8 @@ export function useCadenceApp() {
       description: initialDesc,
       initialDescription: initialDesc,
       notes: payload.notes || initialDesc.split('\n')[0] || '',
-      project: payload.project || 'Product Core',
+      project: payload.project || '',
+      channelId: payload.channelId || (activeChannelId === 'assistant' ? 'general' : activeChannelId),
       assignees: payload.assignees || [currentMember.id],
       priority: payload.priority || 'Medium',
       status: payload.status || 'To do',
@@ -660,6 +830,66 @@ export function useCadenceApp() {
     if (openAfter) {
       setSelectedTaskId(id);
     }
+  };
+
+  const handleAddExampleTasks = async () => {
+    const examples = [
+      {
+        title: 'Plan a project kickoff',
+        description: 'Write down the goal, invite the right people, and outline the first steps.',
+        priority: 'High',
+        deadlineOffset: 3
+      },
+      {
+        title: 'Share a weekly progress update',
+        description: 'Summarize what is done, what is next, and where the team needs help.',
+        priority: 'Medium',
+        deadlineOffset: 5
+      },
+      {
+        title: 'Review the next project milestone',
+        description: 'Check the upcoming milestone and confirm its tasks have clear owners.',
+        priority: 'Low',
+        deadlineOffset: 7
+      }
+    ];
+    const createdAt = Date.now();
+    const exampleTasks = examples.map((example, index) => ({
+      id: `t-example-${createdAt}-${index}`,
+      title: example.title,
+      description: example.description,
+      notes: example.description,
+      project: 'Getting started',
+      channelId: 'general',
+      assignees: [currentMember.id],
+      priority: example.priority,
+      status: 'To do',
+      startDate: getLocalISODate(0),
+      deadline: getLocalISODate(example.deadlineOffset),
+      deadlineTime: '17:00',
+      durationMinutes: 45,
+      estimatedHours: 1,
+      recurrence: 'One-time',
+      progress: 0,
+      links: [],
+      attachments: [],
+      comments: [],
+      isExample: true,
+      history: [{
+        id: `h-example-${createdAt}-${index}`,
+        actor: currentMember.name,
+        action: 'Added example task',
+        timestamp: createdAt + index
+      }]
+    }));
+
+    setTasks((previous) => [...exampleTasks, ...previous]);
+    setUndoStack((previous) => [
+      ...previous,
+      ...exampleTasks.map((task) => ({ type: 'create_task', task }))
+    ]);
+    markSaved();
+    await Promise.all(exampleTasks.map((task) => upsertSupabaseRecord('tasks', task.id, task)));
   };
 
   const handleUpdateTask = async (taskId, patch, historyNote = null) => {
@@ -783,29 +1013,43 @@ export function useCadenceApp() {
       throw new Error('Add your Supabase URL and public key to .env.local to enable accounts.');
     }
 
-    if (mode === 'google') {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: { redirectTo: window.location.origin }
-      });
-      if (error) throw error;
-      return { redirecting: true };
+    const migratingGuest = isGuest;
+    if (migratingGuest && typeof window !== 'undefined') {
+      const snapshot = buildGuestSnapshot();
+      window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(snapshot));
+      window.localStorage.setItem(GUEST_MIGRATION_KEY, JSON.stringify(snapshot));
     }
 
-    if (mode === 'signUp') {
-      const { data, error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { display_name: displayName } }
-      });
+    try {
+      if (mode === 'google') {
+        const { error } = await supabase.auth.signInWithOAuth({
+          provider: 'google',
+          options: { redirectTo: window.location.origin }
+        });
+        if (error) throw error;
+        return { redirecting: true };
+      }
+
+      if (mode === 'signUp') {
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { data: { display_name: displayName } }
+        });
+        if (error) throw error;
+        if (!data.session) return { needsEmailConfirmation: true };
+        return { user: data.user };
+      }
+
+      const { data, error } = await supabase.auth.signInWithPassword({ email, password });
       if (error) throw error;
-      if (!data.session) return { needsEmailConfirmation: true };
       return { user: data.user };
+    } catch (error) {
+      if (migratingGuest && typeof window !== 'undefined') {
+        window.localStorage.removeItem(GUEST_MIGRATION_KEY);
+      }
+      throw error;
     }
-
-    const { data, error } = await supabase.auth.signInWithPassword({ email, password });
-    if (error) throw error;
-    return { user: data.user };
   };
 
   const handleSignOut = async () => {
@@ -814,17 +1058,71 @@ export function useCadenceApp() {
     if (error) throw error;
   };
 
+  const ensureTaskDiscussionChannel = async (task) => {
+    const channelId = `task-${task.id}`;
+    const existingChannel = channels.find((channel) => channel.taskId === task.id || channel.id === channelId);
+    const channel = {
+      ...(existingChannel || {}),
+      id: channelId,
+      name: task.title,
+      taskId: task.id,
+      workspaceId: activeWorkspaceId,
+      createdBy: existingChannel?.createdBy || currentMember.id,
+      createdAt: existingChannel?.createdAt || Date.now()
+    };
+    const isNewChannel = !existingChannel;
+    setChannels((previous) => {
+      const found = previous.some((item) => item.id === channelId);
+      return found
+        ? previous.map((item) => (item.id === channelId ? channel : item))
+        : [...previous, channel];
+    });
+    if (isNewChannel || existingChannel.name !== channel.name || existingChannel.workspaceId !== activeWorkspaceId) {
+      await upsertSupabaseRecord('channels', channelId, channel);
+    }
+
+    const migratedComments = (task.comments || []).map((comment) => ({
+      id: `discussion-${comment.id}`,
+      channelId,
+      taskRefId: task.id,
+      senderId: comment.authorId || 'unknown',
+      senderName: comment.authorName || 'Workspace member',
+      text: comment.text,
+      createdAt: comment.createdAt || Date.now()
+    }));
+    const missingMessages = migratedComments.filter((message) => !messages.some((item) => item.id === message.id));
+    if (missingMessages.length) {
+      setMessages((previous) => [...previous, ...missingMessages]);
+      await Promise.all(missingMessages.map((message) => upsertSupabaseRecord('messages', message.id, message)));
+    }
+    return channel;
+  };
+
   const handleAddComment = async (taskId, text) => {
     const existing = tasks.find((t) => t.id === taskId);
-    if (!existing) return;
+    if (!existing || !text.trim()) return;
+    const channel = await ensureTaskDiscussionChannel(existing);
+    const createdAt = Date.now();
     const newComment = {
-      id: `c-${Date.now()}`,
+      id: `c-${createdAt}`,
+      authorId: currentMember.id,
       authorName: currentMember.name,
       text,
-      createdAt: Date.now()
+      createdAt
     };
     const nextComments = [...(existing.comments || []), newComment];
-    await handleUpdateTask(taskId, { comments: nextComments }, 'Added a comment');
+    const message = {
+      id: `discussion-${newComment.id}`,
+      channelId: channel.id,
+      taskRefId: taskId,
+      senderId: currentMember.id,
+      senderName: currentMember.name,
+      text,
+      createdAt
+    };
+    setMessages((previous) => [...previous, message]);
+    await upsertSupabaseRecord('messages', message.id, message);
+    await handleUpdateTask(taskId, { channelId: channel.id, comments: nextComments }, 'Added a discussion message');
   };
 
   const handleSnoozeDeadlineOneHour = async (task) => {
@@ -891,14 +1189,75 @@ export function useCadenceApp() {
   };
 
   const handleSendMessage = async () => {
-    if (!messageDraft.trim() && !attachedTaskRefId) return;
+    const text = messageDraft.trim();
+    if (activeChannelId === 'assistant') {
+      if (!text) return;
+      const userMessage = {
+        id: `msg-${Date.now()}`,
+        channelId: 'assistant',
+        senderId: currentMember.id,
+        senderName: currentMember.name,
+        text,
+        createdAt: Date.now()
+      };
+      const conversation = [...messages.filter((message) => message.channelId === 'assistant'), userMessage]
+        .slice(-12)
+        .map((message) => ({
+          role: message.senderId === 'cadence-ai' ? 'assistant' : 'user',
+          text: message.text
+        }));
+      setMessages((prev) => [...prev, userMessage]);
+      setMessageDraft('');
+      await upsertSupabaseRecord('messages', userMessage.id, userMessage);
+
+      try {
+        const { data: sessionData } = supabase ? await supabase.auth.getSession() : { data: null };
+        const headers = { 'Content-Type': 'application/json' };
+        if (sessionData?.session?.access_token) {
+          headers.Authorization = `Bearer ${sessionData.session.access_token}`;
+        }
+        const response = await fetch('/api/ai/chat', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ messages: conversation })
+        });
+        const result = await response.json();
+        if (!response.ok || !result?.reply) {
+          throw new Error(result?.error || 'The assistant could not reply. Try again.');
+        }
+        const assistantMessage = {
+          id: `msg-${Date.now()}-assistant`,
+          channelId: 'assistant',
+          senderId: 'cadence-ai',
+          senderName: 'Cadence AI',
+          text: result.reply,
+          createdAt: Date.now()
+        };
+        setMessages((prev) => [...prev, assistantMessage]);
+        await upsertSupabaseRecord('messages', assistantMessage.id, assistantMessage);
+      } catch (error) {
+        const assistantMessage = {
+          id: `msg-${Date.now()}-assistant-error`,
+          channelId: 'assistant',
+          senderId: 'cadence-ai',
+          senderName: 'Cadence AI',
+          text: error.message || 'The assistant could not reply. Try again.',
+          createdAt: Date.now(),
+          error: true
+        };
+        setMessages((prev) => [...prev, assistantMessage]);
+      }
+      return;
+    }
+
+    if (!text && !attachedTaskRefId) return;
     const id = `msg-${Date.now()}`;
     const msg = {
       id,
       channelId: activeChannelId,
       senderId: currentMember.id,
       senderName: currentMember.name,
-      text: messageDraft.trim(),
+      text,
       taskRefId: attachedTaskRefId || null,
       createdAt: Date.now()
     };
@@ -906,6 +1265,41 @@ export function useCadenceApp() {
     setMessageDraft('');
     setAttachedTaskRefId('');
     await upsertSupabaseRecord('messages', id, msg);
+
+    const taskChannel = channels.find((channel) => channel.id === activeChannelId && channel.taskId);
+    const linkedTask = taskChannel && tasks.find((task) => task.id === taskChannel.taskId);
+    if (linkedTask && text) {
+      const discussionComment = {
+        id: `c-${id}`,
+        authorId: currentMember.id,
+        authorName: currentMember.name,
+        text,
+        createdAt: msg.createdAt
+      };
+      await handleUpdateTask(
+        linkedTask.id,
+        { channelId: taskChannel.id, comments: [...(linkedTask.comments || []), discussionComment] },
+        'Added a discussion message'
+      );
+    }
+  };
+
+  const handleCreateChannel = async (rawName) => {
+    const name = rawName.trim().replace(/^#+/, '').trim();
+    if (!name) return false;
+    if (channels.some((channel) => channel.name.toLowerCase() === name.toLowerCase())) return false;
+
+    const channel = {
+      id: `ch-${Date.now()}`,
+      name,
+      workspaceId: activeWorkspaceId,
+      createdBy: currentMember.id,
+      createdAt: Date.now()
+    };
+    setChannels((previous) => [...previous, channel]);
+    setActiveChannelId(channel.id);
+    await upsertSupabaseRecord('channels', channel.id, channel);
+    return true;
   };
 
   const openTasks = useMemo(() => tasks.filter((t) => t.status !== 'Done'), [tasks]);
@@ -957,7 +1351,7 @@ export function useCadenceApp() {
   const openTaskDetailPage = (taskId, origin = activeView) => {
     setDetailOriginView(origin === 'taskDetail' ? detailOriginView : origin);
     setSelectedTaskId(taskId);
-    setActiveView('taskDetail');
+    setActiveView('taskDetail', taskId);
   };
 
   return {
@@ -967,6 +1361,8 @@ export function useCadenceApp() {
     setDetailOriginView,
     user,
     setUser,
+    isGuest,
+    guestMigrationError,
     authReady,
     setAuthReady,
     userProfile,
@@ -985,6 +1381,9 @@ export function useCadenceApp() {
     setMeetings,
     messages,
     setMessages,
+    channels,
+    ensureTaskDiscussionChannel,
+    setChannels,
     notifications,
     setNotifications,
     statusTab,
@@ -1052,6 +1451,7 @@ export function useCadenceApp() {
     allProjects,
     markSaved,
     handleCreateTask,
+    handleAddExampleTasks,
     handleUpdateTask,
     handleDeleteTask,
     handleUndo,
@@ -1065,6 +1465,7 @@ export function useCadenceApp() {
     handleInviteCollaborator,
     handleCreateMeeting,
     handleSendMessage,
+    handleCreateChannel,
     openTasks,
     todayTasksCount,
     waitingTasksCount,
